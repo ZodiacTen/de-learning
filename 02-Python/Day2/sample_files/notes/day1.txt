@@ -1,0 +1,2 @@
+Python notes for day one.
+Variables and loops.
