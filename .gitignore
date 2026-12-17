@@ -1,1 +1,10 @@
 .DS_Store
+
+# Terraform and local files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.zip
+.venv/
+__pycache__/

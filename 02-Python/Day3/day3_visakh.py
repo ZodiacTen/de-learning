@@ -180,11 +180,17 @@ print(create_profile(age=25))   # no name given, so it defaults to "Anonymous"
 
 # b) Sort tuples by score (descending) using lambda and sorted()
 students = [("Alice", 88), ("Bob", 95), ("Charlie", 72), ("Diana", 91)]
-sorted_students = sorted(students, key=lambda student: student[1], reverse=True)
+sorted_students = sorted(students, key=lambda student: student[0], reverse=True)
 print("\nb) Sorted students:", sorted_students)
 
 
 # c) Apply any number of functions in sequence
+'''c) Write a function apply_operations(number, *operations) that takes a number and any number of functions as arguments, applies each function in sequence, and returns the final result.
+Test with:
+double = lambda x: x * 2
+add_ten = lambda x: x + 10
+square = lambda x: x ** 2
+result = apply_operations(5, double, add_ten, square)  # ((5*2)+10)^2 = 400'''
 def apply_operations(number, *operations):
     for operation in operations:
         number = operation(number)
@@ -203,13 +209,24 @@ print("\nc) Result:", result)   # ((5*2)+10)^2 = 400
 # Q7. Scope and Closures
 # ============================================================
 section("Q7. Scope and Closures")
-
+'''Q7. Scope and Closures
+Write a function make_counter(start=0) that returns two inner functions: increment() 
+and get_count(). Each call to increment() should increase the counter by 1 and get_count() 
+should return the current value. Demonstrate that two separate counters maintain independent state.
+# Expected behaviour:
+counter_a = make_counter()
+counter_b = make_counter(10)
+counter_a["increment"]()
+counter_a["increment"]()
+counter_b["increment"]()
+print(counter_a["get_count"]())  # 2
+print(counter_b["get_count"]())  # 11'''
 
 def make_counter(start=0):
     count = start
 
     def increment():
-        nonlocal count      # lets the inner function change the outer variable
+        nonlocal count      
         count += 1
 
     def get_count():
