@@ -1,0 +1,19 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Generated data and build files
+data/
+*.zip
+
+# Secrets and OS files
+.env
+.DS_Store
