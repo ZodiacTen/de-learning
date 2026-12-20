@@ -6,3 +6,7 @@ output "bucket_names" {
 output "glue_database" {
   value = aws_glue_catalog_database.main.name
 }
+
+output "glue_job_name" {
+  value = aws_glue_job.pipeline.name
+}
