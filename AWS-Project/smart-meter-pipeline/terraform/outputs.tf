@@ -10,3 +10,7 @@ output "glue_database" {
 output "glue_job_name" {
   value = aws_glue_job.pipeline.name
 }
+
+output "athena_workgroup" {
+  value = aws_athena_workgroup.main.name
+}
