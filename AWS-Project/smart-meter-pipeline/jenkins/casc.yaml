@@ -1,0 +1,32 @@
+# Jenkins configuration as code: one login and one pipeline job
+jenkins:
+  systemMessage: "Smart meter pipeline CI/CD (runs only on this laptop)"
+  numExecutors: 1
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+jobs:
+  - script: |
+      pipelineJob('smart-meter-pipeline') {
+        description('Checkout, format check, validate, plan, approval, apply, deploy Gold views')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('https://github.com/ZodiacTen/de-learning.git') }
+                branch('*/main')
+              }
+            }
+            scriptPath('AWS-Project/smart-meter-pipeline/Jenkinsfile')
+          }
+        }
+      }

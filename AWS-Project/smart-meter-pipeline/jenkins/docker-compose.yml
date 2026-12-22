@@ -1,0 +1,19 @@
+name: smp-visakh-jenkins
+
+services:
+  jenkins:
+    build: .
+    image: smp-visakh-jenkins
+    ports:
+      - "127.0.0.1:8080:8080" # this laptop only
+    environment:
+      # Temporary AWS credentials, passed in by start_jenkins.sh. Nothing is saved in Git.
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:?run start_jenkins.sh}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?run start_jenkins.sh}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?run start_jenkins.sh}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:?run start_jenkins.sh}
+    volumes:
+      - jenkins_home:/var/jenkins_home
+
+volumes:
+  jenkins_home:

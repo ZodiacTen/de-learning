@@ -1,0 +1,69 @@
+// CI/CD for the smart meter pipeline.
+// Nothing changes in AWS until a person approves the Terraform plan.
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout()
+        disableConcurrentBuilds()
+        timeout(time: 90, unit: 'MINUTES')
+    }
+
+    environment {
+        PROJECT_DIR      = 'AWS-Project/smart-meter-pipeline'
+        AWS_REGION       = 'eu-west-2'
+        TF_IN_AUTOMATION = 'true'
+        TF_INPUT         = 'false'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { checkout scm }
+        }
+
+        stage('Format check') {
+            steps { dir("${PROJECT_DIR}/terraform") { sh 'terraform fmt -check -diff' } }
+        }
+
+        stage('Validate') {
+            steps {
+                dir("${PROJECT_DIR}") {
+                    // Glue, Lambda and dashboard code: syntax check. Scripts: syntax check.
+                    sh 'PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" glue/*.py lambda/*/*.py quicksight/*.py'
+                    sh 'bash -n athena/deploy_gold_views.sh && bash -n redshift/deploy_redshift_views.sh'
+                }
+                dir("${PROJECT_DIR}/terraform") {
+                    sh 'terraform init -no-color -backend-config=backend.hcl'
+                    sh 'terraform validate -no-color'
+                }
+            }
+        }
+
+        stage('Plan') {
+            steps { dir("${PROJECT_DIR}/terraform") { sh 'terraform plan -no-color -out=tfplan' } }
+        }
+
+        stage('Approval') {
+            options { timeout(time: 60, unit: 'MINUTES') }
+            steps { input message: 'Read the plan above. Apply it to AWS and deploy the Gold views?', ok: 'Approve' }
+        }
+
+        stage('Apply') {
+            // Applies exactly the plan that was approved. Also uploads the Glue script if it changed.
+            steps { dir("${PROJECT_DIR}/terraform") { sh 'terraform apply -no-color tfplan' } }
+        }
+
+        stage('Deploy Gold views') {
+            steps {
+                dir("${PROJECT_DIR}") {
+                    sh './athena/deploy_gold_views.sh'
+                    sh './redshift/deploy_redshift_views.sh'
+                }
+            }
+        }
+    }
+
+    post {
+        always { sh 'rm -f "${PROJECT_DIR}/terraform/tfplan"' }
+    }
+}
