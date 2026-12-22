@@ -17,6 +17,7 @@ End to end streaming and batch data pipeline for UK smart meter energy readings.
 - glue/           : Glue PySpark job
 - athena/         : Athena Gold views (checks and fallback)
 - redshift/       : external schema, star schema and Gold views
+- quicksight/     : dashboard as code (SPICE datasets, theme, analysis, dashboard)
 - docs/           : plan, architecture diagram, screenshots
 - presentation/   : slides
 
