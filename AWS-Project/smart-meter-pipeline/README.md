@@ -6,7 +6,8 @@ End to end streaming and batch data pipeline for UK smart meter energy readings.
 - Full load: Python history generator -> S3 Bronze (CSV)
 - Incremental load: Python stream simulator -> Kinesis Data Streams -> Firehose (Lambda transform) -> S3 Bronze (JSON)
 - Processing: Step Functions -> Glue PySpark job -> S3 Silver (Iceberg MERGE) + Rejected records
-- Serving: Glue Data Catalog -> Athena Gold views -> Amazon QuickSight dashboard
+- Serving: Glue Data Catalog -> Redshift Serverless (star schema and Gold views, no data copied) -> Amazon QuickSight dashboard
+- Checks and fallback: Athena Gold views
 - Operations: CloudWatch, SNS alerts, Terraform (IaC), Jenkins CI/CD
 
 ## Folders
@@ -14,7 +15,8 @@ End to end streaming and batch data pipeline for UK smart meter energy readings.
 - terraform/      : infrastructure as code
 - lambda/         : Firehose transformation function
 - glue/           : Glue PySpark job
-- athena/         : Gold layer SQL views
+- athena/         : Athena Gold views (checks and fallback)
+- redshift/       : external schema, star schema and Gold views
 - docs/           : plan, architecture diagram, screenshots
 - presentation/   : slides
 
