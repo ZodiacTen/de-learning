@@ -10,6 +10,7 @@ Phase 1: use --dry-run (events are saved to a file, nothing is sent to AWS).
 Phase 3: the same events will be sent to Kinesis.
 """
 import argparse
+import boto3
 import csv
 import json
 import random
@@ -27,6 +28,9 @@ N_MALFORMED = 3        # missing required field: caught by the Lambda function
 N_INVALID_VALUE = 2    # negative kWh: caught by the Glue job
 N_CORRECTIONS = 25
 N_TARIFF_CHANGES = 3
+STREAM_NAME = "smp-visakh-meter-events"
+REGION = "eu-west-2"
+BATCH_SIZE = 50
 
 
 def now_iso():
@@ -109,6 +113,26 @@ def build_correction(rng, customers, reading_date, make_id):
     return events, summary
 
 
+def send_to_kinesis(events, run_name, delay):
+    """Send events to Kinesis in batches with boto3."""
+    kinesis = boto3.client("kinesis", region_name=REGION)
+    sent = 0
+    for start in range(0, len(events), BATCH_SIZE):
+        batch = events[start:start + BATCH_SIZE]
+        records = [
+            {"Data": json.dumps({**e, "run_name": run_name}).encode("utf-8"),
+             "PartitionKey": e["event_id"]}
+            for e in batch
+        ]
+        response = kinesis.put_records(StreamName=STREAM_NAME, Records=records)
+        if response["FailedRecordCount"]:
+            raise SystemExit(f"{response['FailedRecordCount']} records failed in this batch")
+        sent += len(batch)
+        print(f"Sent {sent}/{len(events)}")
+        time.sleep(delay * len(batch))
+    print(f"DONE: {sent} events sent to {STREAM_NAME} as run {run_name}")
+
+
 def main():
     p = argparse.ArgumentParser(description="Smart meter stream simulator")
     p.add_argument("--mode", choices=["normal", "correction"], required=True)
@@ -144,7 +168,7 @@ def main():
             print(" ", json.dumps(e))
         print("Summary:", {k: v for k, v in summary.items() if not k.endswith("_details")})
     else:
-        raise SystemExit("Sending to Kinesis is added in Phase 3. Use --dry-run for now.")
+        send_to_kinesis(events, stem, args.delay)
 
 
 if __name__ == "__main__":
