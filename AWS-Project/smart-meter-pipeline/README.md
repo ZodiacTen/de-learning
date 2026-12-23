@@ -20,6 +20,7 @@ End to end streaming and batch data pipeline for UK smart meter energy readings.
 - quicksight/     : dashboard as code (SPICE datasets, theme, analysis, dashboard)
 - jenkins/        : Jenkins in Docker (image, configuration, start script); Jenkinsfile holds the stages
 - docs/           : plan, architecture diagram, screenshots
+- demo/           : file and dashboard refresh script for the live incremental load
 - presentation/   : slides
 
 ## Owner
