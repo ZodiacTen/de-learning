@@ -1,6 +1,7 @@
--- Read-only access for the QuickSight dashboard user (run once, after the user is created by hand).
--- The password is never stored in Git.
+-- Read-only access for the QuickSight user, which is created once by hand.
+-- The password is never stored in Git. The user can read Gold only.
 GRANT USAGE ON SCHEMA gold TO smp_quicksight;
-GRANT SELECT ON ALL TABLES IN SCHEMA gold TO smp_quicksight;
--- Needed because the Gold views read the external Silver tables
-GRANT USAGE ON SCHEMA silver_ext TO smp_quicksight;
+GRANT SELECT ON gold.mv_daily_usage TO smp_quicksight;
+GRANT SELECT ON gold.mv_usage_by_tariff TO smp_quicksight;
+GRANT SELECT ON gold.mv_customer_summary TO smp_quicksight;
+GRANT SELECT ON gold.mv_pipeline_health TO smp_quicksight

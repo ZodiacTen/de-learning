@@ -4,9 +4,9 @@ resource "random_id" "suffix" {
 }
 
 locals {
-  # bronze = raw files, silver = clean Iceberg tables, rejected = bad rows,
+  # bronze = raw files, silver = clean Iceberg tables, gold = star schema (Iceberg), rejected = bad rows,
   # support = Glue and Lambda code plus Athena query results
-  layers = toset(["bronze", "silver", "rejected", "support"])
+  layers = toset(["bronze", "silver", "gold", "rejected", "support"])
 }
 
 resource "aws_s3_bucket" "layer" {
@@ -33,12 +33,19 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "layer" {
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.data.arn
     }
+    bucket_key_enabled = true # far fewer calls to KMS, so lower cost
   }
 }
 
 resource "aws_glue_catalog_database" "main" {
   name        = var.glue_database_name
-  description = "Smart meter pipeline: Silver Iceberg tables and Gold views"
+  description = "Smart meter pipeline: Silver Iceberg tables (cleaning layer)"
+}
+
+resource "aws_glue_catalog_database" "gold" {
+  name        = "${var.prefix_db}_gold_db"
+  description = "Smart meter pipeline: Gold star schema, the only layer the dashboard reads"
 }

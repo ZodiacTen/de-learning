@@ -18,45 +18,44 @@ TAGS = [{"Key": "project", "Value": "smart-meter-pipeline"}, {"Key": "owner", "V
 BLUE, ORANGE, TEAL, RED, GOLD, NAVY, PURPLE = (
     "#2563EB", "#F97316", "#0D9488", "#DC2626", "#EAB308", "#0F2A4A", "#7C3AED")
 
-# ---------- Datasets: one per Gold view. (database column, dashboard name, type) ----------
+# ---------- Datasets: one per Redshift materialized view over Gold. (database column, dashboard name, type) ----------
 S, I, D, T = "STRING", "INTEGER", "DECIMAL", "DATETIME"
 
 DATASETS = {
     "daily": ("daily-usage", """
-SELECT reading_date, region, readings, total_kwh, corrected_readings,
-       CASE WHEN reading_date <= DATE '2026-12-19' THEN 'Full load' ELSE 'Incremental load' END AS load_type
-FROM gold.gold_daily_usage""", [
+SELECT reading_date, region, readings, total_kwh, corrected_readings, load_type
+FROM gold.mv_daily_usage""", [
         ("reading_date", "Date", T), ("region", "Region", S), ("readings", "Readings", I),
         ("total_kwh", "Energy (kWh)", D), ("corrected_readings", "Corrected readings", I),
         ("load_type", "Loaded by", S)]),
     "tariff": ("usage-by-tariff", """
 SELECT tariff_type, customers, active_customers, total_kwh, est_cost_gbp
-FROM gold.gold_usage_by_tariff""", [
+FROM gold.mv_usage_by_tariff""", [
         ("tariff_type", "Tariff", S), ("customers", "Customers", I),
         ("active_customers", "Active customers", I), ("total_kwh", "Energy (kWh)", D),
         ("est_cost_gbp", "Estimated cost", D)]),
     "customer": ("customer-summary", """
 SELECT customer_id, region, tariff_type, property_type, status, total_kwh, est_cost_gbp
-FROM gold.gold_customer_summary""", [
+FROM gold.mv_customer_summary""", [
         ("customer_id", "Customer", S), ("region", "Region", S), ("tariff_type", "Tariff", S),
         ("property_type", "Property type", S), ("status", "Status", S),
         ("total_kwh", "Energy (kWh)", D), ("est_cost_gbp", "Estimated cost", D)]),
-    # A run is a rerun when the same source folder was already processed before
+    # Part 2, 3... = the same live batch arrived in more than one file
     "health": ("pipeline-health", """
 SELECT run_number, load_type, rows_read, duplicates_removed, rows_rejected, rows_inserted,
        rows_updated, tariff_changes, reject_rate_pct, silver_rows_loaded,
        rejected_missing_field, rejected_invalid_kwh, rejected_invalid_date, rejected_unknown_meter,
-       CASE WHEN rn > 1 THEN 'Yes' ELSE 'No' END AS is_rerun,
+       CASE WHEN quality_result = 'PASSED' THEN 'All passed' ELSE 'Failed' END AS quality,
        run_number || '. ' ||
        CASE WHEN load_type = 'Full load' THEN 'Full load'
             WHEN source LIKE '%correction%' THEN 'Fixes ' || day_label
             ELSE 'New ' || day_label END ||
-       CASE WHEN rn > 1 THEN ' (rerun test)' ELSE '' END AS run_label
+       CASE WHEN rn > 1 THEN ' (part ' || rn || ')' ELSE '' END AS run_label
 FROM (SELECT h.*,
              ROW_NUMBER() OVER (PARTITION BY source ORDER BY started_at) AS rn,
              CASE WHEN source LIKE 'stream/%'
                   THEN LTRIM(SUBSTRING(RIGHT(RTRIM(source, '/'), 10), 9, 2), '0') || ' Dec' END AS day_label
-      FROM gold.gold_pipeline_health h) x""", [
+      FROM gold.mv_pipeline_health h) x""", [
         ("run_number", "Run number", I), ("load_type", "Load type", S), ("rows_read", "Read", I),
         ("duplicates_removed", "Duplicates", I), ("rows_rejected", "Rejected", I),
         ("rows_inserted", "Inserted", I), ("rows_updated", "Updated", I),
@@ -64,7 +63,7 @@ FROM (SELECT h.*,
         ("silver_rows_loaded", "Trusted readings", I),
         ("rejected_missing_field", "Missing field", I), ("rejected_invalid_kwh", "Impossible kWh", I),
         ("rejected_invalid_date", "Invalid date", I), ("rejected_unknown_meter", "Unknown meter", I),
-        ("is_rerun", "Rerun", S), ("run_label", "Run", S)]),
+        ("quality", "Quality rules", S), ("run_label", "Run", S)]),
 }
 
 # ---------- Small helpers for the dashboard definition ----------
@@ -156,7 +155,7 @@ def build_definition(arns):
     business = {
         "SheetId": "business", "Name": "Business overview",
         "TextBoxes": [text_box("t1", "UK Smart Meter Energy: Business overview",
-                               "Trusted readings only. Costs are illustrative, using current tariff rates. All data is synthetic.")],
+                               "Trusted readings only. Costs are illustrative and use the tariff that applied on each day. All data is synthetic.")],
         "Visuals": [
             kpi("k1", "Total energy", num("k1v", "daily", "Energy (kWh)", suffix=" kWh"), BLUE),
             kpi("k2", "Average energy per day", num("k2v", "daily", "Average daily kWh", suffix=" kWh", agg=None), BLUE),
@@ -195,8 +194,8 @@ def build_definition(arns):
     quality = {
         "SheetId": "quality", "Name": "Data quality and loads",
         "TextBoxes": [text_box("t2", "Data quality and load history",
-                               "What each load changed. Totals and charts leave out the two rerun tests, "
-                               "which stay visible in the table. New = new readings, Fixes = corrections.")],
+                               "What each load changed, and the result of the data quality rules. "
+                               "New = new readings, Fixes = corrections and tariff changes.")],
         "Visuals": [
             kpi("q1", "Records read", n("q1v", "Read"), NAVY),
             kpi("q2", "Trusted readings", n("q2v", "Inserted"), BLUE),
@@ -214,21 +213,21 @@ def build_definition(arns):
                 legend=True, horizontal=True, sort=("chd", "ASC")),
             bar("rate", "Reject rate per load (%)", [dim("rtd", "health", "Run")],
                 [num("rtv", "health", "Reject rate %", decimals=2, suffix="%", agg="MAX")],
-                subtitle="An email alert is sent above 10%.", horizontal=True, sort=("rtd", "ASC"), palette=RED),
+                subtitle="The run email shows a warning above 10%.", horizontal=True, sort=("rtd", "ASC"), palette=RED),
             bar("reasons", "Why records were rejected", [dim("rsd", "health", "Load type")],
                 [n("rs1", "Missing field"), n("rs2", "Impossible kWh"), n("rs3", "Unknown meter"), n("rs4", "Invalid date")],
                 legend=True, sort=("rsd", "ASC")),
-            {"TableVisual": {"VisualId": "runs", "Title": title("Load history (every run, including rerun tests)"),
+            {"TableVisual": {"VisualId": "runs", "Title": title("Load history (every run that loaded data)"),
                              "Subtitle": HIDE, "ChartConfiguration": {
                 "FieldWells": {"TableAggregatedFieldWells": {
-                    "GroupBy": [dim("rn0", "health", "Run")],
+                    "GroupBy": [dim("rn0", "health", "Run"), dim("rn8", "health", "Quality rules")],
                     "Values": [n("rn1", "Read"), n("rn2", "Duplicates"), n("rn3", "Rejected"), n("rn4", "Inserted"),
                                n("rn5", "Updated"), n("rn6", "Tariff changes"),
                                num("rn7", "health", "Reject rate %", decimals=2, suffix="%", agg="MAX")]}},
                 "SortConfiguration": {"RowSort": [{"FieldSort": {"FieldId": "rn0", "Direction": "ASC"}}]},
                 "FieldOptions": {"SelectedFieldOptions":
-                    [{"FieldId": "rn0", "Width": "370px"}] +
-                    [{"FieldId": f"rn{i}", "Width": "168px", "CustomLabel": c} for i, c in enumerate(
+                    [{"FieldId": "rn0", "Width": "300px"}, {"FieldId": "rn8", "Width": "168px"}] +
+                    [{"FieldId": f"rn{i}", "Width": "150px", "CustomLabel": c} for i, c in enumerate(
                         ["Read", "Duplicates", "Rejected", "Inserted", "Updated", "Tariff changes", "Reject rate"], 1)]}}}},
         ],
         "Layouts": layout([
@@ -253,7 +252,6 @@ def build_definition(arns):
                               "Expression": "sum({Energy (kWh)}) / distinct_count({Date})"}],
         "Sheets": [business, quality],
         "FilterGroups": [
-            only("no-reruns", "Rerun", "No", [f"q{i}" for i in range(1, 7)] + ["growth", "changes", "rate", "reasons"]),
             only("incremental-only", "Load type", "Incremental load", ["changes"]),
         ],
     }

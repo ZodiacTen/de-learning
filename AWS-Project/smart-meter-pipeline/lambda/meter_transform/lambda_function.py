@@ -7,12 +7,18 @@ For every record Firehose sends, this function:
      so the record lands in stream/<run_name>/ in the Bronze bucket,
   3. adds a newline so the S3 file is JSON Lines (one event per line).
 
-Bad records are marked ProcessingFailed. Firehose then writes them to the
-errors/ prefix instead of the stream/ prefix.
+Broken events never reach the clean stream. Each one goes, with the reason, to the
+SQS dead letter queue, where the data team can look at it. It is also marked
+ProcessingFailed, so Firehose keeps a copy under the errors/ prefix.
 """
 import base64
 import json
+import os
 import re
+
+import boto3
+
+sqs = boto3.client("sqs")
 
 COMMON_FIELDS = ["event_id", "event_type", "event_time"]
 FIELDS_BY_TYPE = {
@@ -42,29 +48,46 @@ def find_problem(payload):
     return None
 
 
+def send_to_dlq(broken):
+    """Send broken events to the dead letter queue, 10 per call (the SQS limit)."""
+    for start in range(0, len(broken), 10):
+        entries = [{"Id": str(i), "MessageBody": json.dumps(b)}
+                   for i, b in enumerate(broken[start:start + 10])]
+        response = sqs.send_message_batch(QueueUrl=os.environ["DLQ_URL"], Entries=entries)
+        if response.get("Failed"):
+            # Firehose calls the function again when it fails, so no broken event is lost
+            raise RuntimeError(f"Dead letter queue refused {len(response['Failed'])} events")
+
+
 def lambda_handler(event, context):
-    output = []
+    output, broken = [], []
+
+    def reject(record, reason, content):
+        print(json.dumps({"record_id": record["recordId"], "result": "ProcessingFailed", "reason": reason}))
+        broken.append({"reason": reason, "event": content})
+        output.append({"recordId": record["recordId"], "result": "ProcessingFailed", "data": record["data"]})
+
     for record in event["records"]:
-        record_id = record["recordId"]
+        raw = base64.b64decode(record["data"])
         try:
-            payload = json.loads(base64.b64decode(record["data"]))
+            payload = json.loads(raw)
         except ValueError:
-            print(json.dumps({"record_id": record_id, "result": "ProcessingFailed", "reason": "INVALID_JSON"}))
-            output.append({"recordId": record_id, "result": "ProcessingFailed", "data": record["data"]})
+            reject(record, "INVALID_JSON", raw.decode("utf-8", "replace"))
             continue
 
         problem = find_problem(payload)
         if problem:
-            print(json.dumps({"record_id": record_id, "result": "ProcessingFailed", "reason": problem}))
-            output.append({"recordId": record_id, "result": "ProcessingFailed", "data": record["data"]})
+            reject(record, problem, payload)
             continue
 
         run_name = payload.pop("run_name")
         line = json.dumps(payload, separators=(",", ":")) + "\n"
         output.append({
-            "recordId": record_id,
+            "recordId": record["recordId"],
             "result": "Ok",
             "data": base64.b64encode(line.encode("utf-8")).decode("utf-8"),
             "metadata": {"partitionKeys": {"run_name": run_name}},
         })
+    if broken:
+        send_to_dlq(broken)
     return {"records": output}

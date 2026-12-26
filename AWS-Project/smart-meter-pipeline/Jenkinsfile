@@ -29,8 +29,8 @@ pipeline {
             steps {
                 dir("${PROJECT_DIR}") {
                     // Glue, Lambda and dashboard code: syntax check. Scripts: syntax check.
-                    sh 'PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" glue/*.py lambda/*/*.py quicksight/*.py'
-                    sh 'bash -n athena/deploy_gold_views.sh && bash -n redshift/deploy_redshift_views.sh'
+                    sh 'PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]" glue/*.py lambda/*/*.py quicksight/*.py demo/*.py'
+                    sh 'bash -n redshift/deploy_redshift_views.sh'
                 }
                 dir("${PROJECT_DIR}/terraform") {
                     sh 'terraform init -no-color -backend-config=backend.hcl'
@@ -45,18 +45,17 @@ pipeline {
 
         stage('Approval') {
             options { timeout(time: 60, unit: 'MINUTES') }
-            steps { input message: 'Read the plan above. Apply it to AWS and deploy the Gold views?', ok: 'Approve' }
+            steps { input message: 'Read the plan above. Apply it to AWS and deploy the Redshift views?', ok: 'Approve' }
         }
 
         stage('Apply') {
-            // Applies exactly the plan that was approved. Also uploads the Glue script if it changed.
+            // Applies exactly the plan that was approved. Also uploads the Glue scripts if they changed.
             steps { dir("${PROJECT_DIR}/terraform") { sh 'terraform apply -no-color tfplan' } }
         }
 
-        stage('Deploy Gold views') {
+        stage('Deploy Redshift views') {
             steps {
                 dir("${PROJECT_DIR}") {
-                    sh './athena/deploy_gold_views.sh'
                     sh './redshift/deploy_redshift_views.sh'
                 }
             }

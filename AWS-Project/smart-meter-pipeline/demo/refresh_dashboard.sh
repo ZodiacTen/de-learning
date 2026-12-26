@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Refreshes the four QuickSight datasets (SPICE) and waits until they are ready.
-# Run it after a load, then reload the dashboard page in the browser.
+# The workflow already does this. Use this script only as a fallback, then reload the dashboard page in the browser.
 set -euo pipefail
 export AWS_PROFILE="${AWS_PROFILE:-aws-data-engineering-visakh}" AWS_REGION="${AWS_REGION:-eu-west-2}" AWS_PAGER=""
 

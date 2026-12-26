@@ -1,5 +1,6 @@
-# Phase 3: streaming ingestion
-#   simulator -> Kinesis stream -> Firehose (+ Lambda transform) -> Bronze bucket
+# Streaming ingestion
+#   simulator -> Kinesis stream -> Firehose (+ Lambda check) -> Bronze bucket
+#                                              broken events -> SQS dead letter queue
 #
 # Only the Kinesis stream and the Firehose delivery stream are switched on and
 # off by enable_streaming, because the Kinesis shard is charged per hour.
@@ -27,10 +28,10 @@ data "archive_file" "transform" {
 }
 
 resource "aws_s3_object" "transform_code" {
-  bucket = aws_s3_bucket.layer["support"].id
-  key    = "lambda/meter_transform.zip"
-  source = data.archive_file.transform.output_path
-  etag   = data.archive_file.transform.output_md5
+  bucket      = aws_s3_bucket.layer["support"].id
+  key         = "lambda/meter_transform.zip"
+  source      = data.archive_file.transform.output_path
+  source_hash = data.archive_file.transform.output_md5
 }
 
 data "aws_iam_policy_document" "lambda_assume" {
@@ -70,7 +71,48 @@ resource "aws_lambda_function" "transform" {
   s3_key           = aws_s3_object.transform_code.key
   source_code_hash = data.archive_file.transform.output_base64sha256
 
+  environment {
+    variables = { DLQ_URL = aws_sqs_queue.dlq.url }
+  }
+
   depends_on = [aws_cloudwatch_log_group.transform, aws_iam_role_policy_attachment.transform_logs]
+}
+
+# ---------- Dead letter queue: broken events with the reason ----------
+
+resource "aws_sqs_queue" "dlq" {
+  name                      = "${var.prefix}-meter-events-dlq"
+  message_retention_seconds = 1209600 # 14 days, the maximum
+  kms_master_key_id         = aws_kms_key.data.arn
+}
+
+data "aws_iam_policy_document" "transform_dlq" {
+  statement {
+    actions   = ["sqs:SendMessage"]
+    resources = [aws_sqs_queue.dlq.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "transform_dlq" {
+  name   = "${local.lambda_name}-dlq"
+  role   = aws_iam_role.transform.id
+  policy = data.aws_iam_policy_document.transform_dlq.json
+}
+
+# Emails the data team when broken events are waiting in the queue
+resource "aws_cloudwatch_metric_alarm" "dlq" {
+  alarm_name          = "${var.prefix}-broken-events-waiting"
+  alarm_description   = "Broken meter events are waiting in the dead letter queue"
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 0
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
 }
 
 # ---------- Kinesis stream (provisioned, 1 shard) ----------

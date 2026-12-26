@@ -1,6 +1,6 @@
-# Phase 6B: Redshift Serverless as the warehouse for the Gold layer
-#   Silver (Iceberg in S3) -> external schema -> Gold views in Redshift -> QuickSight
-#   No data is copied into Redshift.
+# Redshift Serverless serves the dashboard
+#   Gold star schema (Iceberg in S3) -> external schema -> materialized views -> QuickSight
+#   Redshift stores only the dashboard totals. It cannot read Silver.
 
 variable "quicksight_cidr" {
   description = "IP range that QuickSight uses in eu-west-2 (AWS documentation)"
@@ -78,7 +78,7 @@ resource "aws_security_group" "redshift" {
   }
 }
 
-# ---------- Role: read the Glue catalog and the Silver bucket only ----------
+# ---------- Role: read the Gold database and the Gold bucket only ----------
 
 data "aws_iam_policy_document" "redshift_trust" {
   statement {
@@ -108,17 +108,17 @@ data "aws_iam_policy_document" "redshift_access" {
     ]
     resources = [
       "arn:aws:glue:${local.arn_base}:catalog",
-      "arn:aws:glue:${local.arn_base}:database/${var.glue_database_name}",
-      "arn:aws:glue:${local.arn_base}:table/${var.glue_database_name}/*",
+      "arn:aws:glue:${local.arn_base}:database/${aws_glue_catalog_database.gold.name}",
+      "arn:aws:glue:${local.arn_base}:table/${aws_glue_catalog_database.gold.name}/*",
     ]
   }
 
   statement {
-    sid     = "ReadSilver"
+    sid     = "ReadGold"
     actions = ["s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"]
     resources = [
-      aws_s3_bucket.layer["silver"].arn,
-      "${aws_s3_bucket.layer["silver"].arn}/*",
+      aws_s3_bucket.layer["gold"].arn,
+      "${aws_s3_bucket.layer["gold"].arn}/*",
     ]
   }
 }

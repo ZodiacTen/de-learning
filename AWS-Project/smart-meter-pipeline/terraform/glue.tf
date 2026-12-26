@@ -1,4 +1,4 @@
-# Step 4.1: IAM role, script upload and a first small Glue job.
+# Glue job 1 (Bronze to Silver) and Glue job 2 (Silver to Gold), with their shared role.
 
 data "aws_iam_policy_document" "glue_trust" {
   statement {
@@ -21,7 +21,7 @@ resource "aws_iam_role_policy_attachment" "glue_service" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSGlueServiceRole"
 }
 
-# Access to the four project buckets only
+# Access to the project buckets only
 data "aws_iam_policy_document" "glue_s3" {
   statement {
     actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
@@ -39,12 +39,12 @@ resource "aws_iam_role_policy" "glue_s3" {
   policy = data.aws_iam_policy_document.glue_s3.json
 }
 
-# The etag makes Terraform upload the script again whenever the file changes
+# The hash makes Terraform upload the script again whenever the file changes
 resource "aws_s3_object" "pipeline_script" {
-  bucket = aws_s3_bucket.layer["support"].id
-  key    = "glue/smp_pipeline.py"
-  source = "${path.module}/../glue/smp_pipeline.py"
-  etag   = filemd5("${path.module}/../glue/smp_pipeline.py")
+  bucket      = aws_s3_bucket.layer["support"].id
+  key         = "glue/smp_pipeline.py"
+  source      = "${path.module}/../glue/smp_pipeline.py"
+  source_hash = filemd5("${path.module}/../glue/smp_pipeline.py")
 }
 
 resource "aws_glue_job" "pipeline" {
@@ -63,11 +63,45 @@ resource "aws_glue_job" "pipeline" {
   }
 
   default_arguments = {
-    "--mode"                             = "full" # override with --mode incremental per run
+    "--mode"                             = "full"                 # override with --mode incremental per run
+    "--job-bookmark-option"              = "job-bookmark-disable" # Step Functions enables it for incremental runs
     "--bronze_bucket"                    = aws_s3_bucket.layer["bronze"].id
     "--silver_bucket"                    = aws_s3_bucket.layer["silver"].id
     "--rejected_bucket"                  = aws_s3_bucket.layer["rejected"].id
     "--database"                         = aws_glue_catalog_database.main.name
+    "--datalake-formats"                 = "iceberg"
+    "--enable-continuous-cloudwatch-log" = "true"
+  }
+}
+
+resource "aws_s3_object" "gold_script" {
+  bucket      = aws_s3_bucket.layer["support"].id
+  key         = "glue/smp_gold.py"
+  source      = "${path.module}/../glue/smp_gold.py"
+  source_hash = filemd5("${path.module}/../glue/smp_gold.py")
+}
+
+resource "aws_glue_job" "gold" {
+  name              = "${var.prefix}-gold"
+  description       = "Silver to Gold: star schema with surrogate keys and SCD type 2"
+  role_arn          = aws_iam_role.glue.arn
+  glue_version      = "5.0"
+  worker_type       = "G.1X"
+  number_of_workers = 2
+  timeout           = 15
+  max_retries       = 0
+
+  command {
+    name            = "glueetl"
+    python_version  = "3"
+    script_location = "s3://${aws_s3_bucket.layer["support"].id}/${aws_s3_object.gold_script.key}"
+  }
+
+  default_arguments = {
+    "--mode"                             = "incremental"
+    "--gold_bucket"                      = aws_s3_bucket.layer["gold"].id
+    "--silver_database"                  = aws_glue_catalog_database.main.name
+    "--gold_database"                    = aws_glue_catalog_database.gold.name
     "--datalake-formats"                 = "iceberg"
     "--enable-continuous-cloudwatch-log" = "true"
   }

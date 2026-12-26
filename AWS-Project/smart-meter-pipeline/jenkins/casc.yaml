@@ -17,7 +17,7 @@ unclassified:
 jobs:
   - script: |
       pipelineJob('smart-meter-pipeline') {
-        description('Checkout, format check, validate, plan, approval, apply, deploy Gold views')
+        description('Checkout, format check, validate, plan, approval, apply, deploy Redshift views')
         definition {
           cpsScm {
             scm {

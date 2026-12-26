@@ -7,8 +7,12 @@ output "glue_database" {
   value = aws_glue_catalog_database.main.name
 }
 
-output "glue_job_name" {
-  value = aws_glue_job.pipeline.name
+output "gold_database" {
+  value = aws_glue_catalog_database.gold.name
+}
+
+output "glue_job_names" {
+  value = [aws_glue_job.pipeline.name, aws_glue_job.gold.name]
 }
 
 output "athena_workgroup" {
