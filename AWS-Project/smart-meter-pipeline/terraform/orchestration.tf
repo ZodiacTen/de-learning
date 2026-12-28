@@ -170,6 +170,9 @@ locals {
     BackoffRate     = 1
   }]
 
+  # Redshift can drop a connection while it wakes up, so a failed refresh is tried two more times
+  retry_refresh = [{ ErrorEquals = ["States.ALL"], IntervalSeconds = 30, MaxAttempts = 2, BackoffRate = 1 }]
+
   pipeline_definition = {
     Comment = "Smart meter pipeline: Bronze to Silver to Gold to dashboard, with a quality gate"
     StartAt = "FullOrIncremental"
@@ -351,6 +354,7 @@ locals {
           }
         }
         ResultPath = null
+        Retry      = local.retry_refresh
         Catch      = local.on_error
         Next       = "RefreshDashboards"
       }
@@ -403,6 +407,7 @@ locals {
           }
         }
         ResultPath = null
+        Retry      = local.retry_refresh
         Catch      = local.on_error
         Next       = "NotifySuccess"
       }
