@@ -11,10 +11,12 @@ import random
 from datetime import date, timedelta
 from pathlib import Path
 
+from usage import BASE_KWH, day_factor
+
 SEED = 42
 N_CUSTOMERS = 300
-HISTORY_DAYS = 30
-END_DATE = date(2026, 12, 19)                      # last day of history
+HISTORY_DAYS = 177                                 # 1 July to 24 December
+END_DATE = date(2026, 12, 24)                      # last day of history
 START_DATE = END_DATE - timedelta(days=HISTORY_DAYS - 1)
 
 REGIONS = ["London", "South East", "North West", "West Midlands", "Scotland", "Wales"]
@@ -23,7 +25,6 @@ TARIFFS = ["Standard", "Fixed", "Economy 7", "Time of Use"]
 TARIFF_WEIGHTS = [40, 30, 15, 15]
 PROPERTIES = ["Flat", "Terraced", "Semi-detached", "Detached"]
 PROPERTY_WEIGHTS = [30, 30, 25, 15]
-BASE_KWH = {"Flat": 5.5, "Terraced": 7.5, "Semi-detached": 9.0, "Detached": 11.0}
 
 # Illustrative rates only (not real supplier prices)
 TARIFF_TABLE = [
@@ -75,12 +76,10 @@ def make_clean_readings(customers):
     n = 0
     for day_index in range(HISTORY_DAYS):
         d = START_DATE + timedelta(days=day_index)
-        weekend = 1.08 if d.weekday() >= 5 else 1.0
-        winter = 1.0 + 0.004 * day_index                     # gets slightly colder over time
         for c in customers:
             if c["status"] == "INACTIVE" and day_index >= HISTORY_DAYS - 10:
                 continue
-            base = BASE_KWH[c["property_type"]] * weekend * winter
+            base = BASE_KWH[c["property_type"]] * day_factor(d)
             kwh = max(0.5, random.gauss(base, base * 0.18))
             n += 1
             rows.append({

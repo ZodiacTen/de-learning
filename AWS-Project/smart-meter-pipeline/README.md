@@ -40,7 +40,7 @@ cd .. && .venv/bin/python demo/pipeline.py full # full load, always first
 .venv/bin/python quicksight/deploy_dashboard.py --user <name>
 ```
 Live load: `terraform apply -var enable_streaming=true` (chargeable), then
-`.venv/bin/python data_generator/stream_simulator.py --mode normal --date 2026-12-24`.
+`.venv/bin/python data_generator/stream_simulator.py --mode normal --date 2026-12-29`.
 A plain `terraform apply` removes the stream again.
 
 In a new environment the first full load stops at the view refresh, because the views do not exist yet.

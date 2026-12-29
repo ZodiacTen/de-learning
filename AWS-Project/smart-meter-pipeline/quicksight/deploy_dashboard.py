@@ -8,6 +8,7 @@ Usage: python quicksight/deploy_dashboard.py --user <part of the QuickSight user
 """
 import argparse
 import time
+from datetime import datetime
 
 import boto3
 
@@ -23,15 +24,17 @@ S, I, D, T = "STRING", "INTEGER", "DECIMAL", "DATETIME"
 
 DATASETS = {
     "daily": ("daily-usage", """
-SELECT reading_date, region, readings, total_kwh, corrected_readings, load_type
+SELECT reading_date, region, tariff_type, property_type, readings, total_kwh, est_cost_gbp, corrected_readings, load_type
 FROM gold.mv_daily_usage""", [
-        ("reading_date", "Date", T), ("region", "Region", S), ("readings", "Readings", I),
-        ("total_kwh", "Energy (kWh)", D), ("corrected_readings", "Corrected readings", I),
+        ("reading_date", "Date", T), ("region", "Region", S), ("tariff_type", "Tariff", S),
+        ("property_type", "Property type", S), ("readings", "Readings", I),
+        ("total_kwh", "Energy (kWh)", D), ("est_cost_gbp", "Estimated cost", D), ("corrected_readings", "Corrected readings", I),
         ("load_type", "Loaded by", S)]),
     "tariff": ("usage-by-tariff", """
-SELECT tariff_type, customers, active_customers, total_kwh, est_cost_gbp
+SELECT tariff_type, region, property_type, customers, active_customers, total_kwh, est_cost_gbp
 FROM gold.mv_usage_by_tariff""", [
-        ("tariff_type", "Tariff", S), ("customers", "Customers", I),
+        ("tariff_type", "Tariff", S), ("region", "Region", S), ("property_type", "Property type", S),
+        ("customers", "Customers", I),
         ("active_customers", "Active customers", I), ("total_kwh", "Energy (kWh)", D),
         ("est_cost_gbp", "Estimated cost", D)]),
     "customer": ("customer-summary", """
@@ -131,6 +134,42 @@ def bar(vid, text, category, values, subtitle=None, colors=None, horizontal=Fals
     sub = {"Visibility": "VISIBLE", "FormatText": {"PlainText": subtitle}} if subtitle else HIDE
     return {"BarChartVisual": {"VisualId": vid, "Title": title(text), "Subtitle": sub, "ChartConfiguration": config}}
 
+def area(vid, text, date_field, value, subtitle):
+    return {"LineChartVisual": {"VisualId": vid, "Title": title(text),
+        "Subtitle": {"Visibility": "VISIBLE", "FormatText": {"PlainText": subtitle}},
+        "ChartConfiguration": {
+            "FieldWells": {"LineChartAggregatedFieldWells": {"Category": [date_field], "Values": [value]}},
+            "Type": "AREA", "Legend": HIDE, "DataLabels": HIDE, "XAxisLabelOptions": HIDE,
+            "PrimaryYAxisLabelOptions": HIDE, "XAxisDisplayOptions": {"ScrollbarOptions": HIDE},
+            "DefaultSeriesSettings": {"LineStyleSettings": {"LineWidth": "2px"}},
+            "SortConfiguration": {"CategorySort": [{"FieldSort": {
+                "FieldId": date_field["DateDimensionField"]["FieldId"], "Direction": "ASC"}}]}}}}
+
+def donut(vid, text, category, value, subtitle, colors):
+    return {"PieChartVisual": {"VisualId": vid, "Title": title(text),
+        "Subtitle": {"Visibility": "VISIBLE", "FormatText": {"PlainText": subtitle}},
+        "ChartConfiguration": {
+            "FieldWells": {"PieChartAggregatedFieldWells": {"Category": [category], "Values": [value]}},
+            "DonutOptions": {"ArcOptions": {"ArcThickness": "MEDIUM"},
+                             "DonutCenterOptions": {"LabelVisibility": "VISIBLE"}},
+            "DataLabels": {"Visibility": "VISIBLE", "CategoryLabelVisibility": "VISIBLE",
+                           "MeasureLabelVisibility": "VISIBLE", "LabelContent": "PERCENT", "Overlap": "DISABLE_OVERLAP"},
+            "Legend": HIDE, "CategoryLabelOptions": HIDE, "ValueLabelOptions": HIDE,
+            "SortConfiguration": {"CategorySort": [{"FieldSort": {
+                "FieldId": value["NumericalMeasureField"]["FieldId"], "Direction": "DESC"}}]},
+            "VisualPalette": {"ColorMap": [{"Element": {
+                "FieldId": category["CategoricalDimensionField"]["FieldId"], "FieldValue": v}, "Color": c}
+                for v, c in colors]}}}}
+
+def heat(vid, text, row, column, value, subtitle):
+    return {"HeatMapVisual": {"VisualId": vid, "Title": title(text),
+        "Subtitle": {"Visibility": "VISIBLE", "FormatText": {"PlainText": subtitle}},
+        "ChartConfiguration": {
+            "FieldWells": {"HeatMapAggregatedFieldWells": {"Rows": [row], "Columns": [column], "Values": [value]}},
+            "RowLabelOptions": HIDE, "ColumnLabelOptions": HIDE, "Legend": HIDE,
+            "DataLabels": {"Visibility": "VISIBLE", "Overlap": "DISABLE_OVERLAP"},
+            "ColorScale": {"ColorFillType": "GRADIENT", "Colors": [{"Color": "#E0ECFF"}, {"Color": "#5B8DEF"}]}}}}
+
 def text_box(tid, heading, line):
     return {"SheetTextBoxId": tid, "Content":
             f'<text-box><inline font-size="24px" color="{NAVY}"><b>{heading}</b></inline><br/>'
@@ -149,7 +188,28 @@ def layout(rows):
     return [{"Configuration": {"GridLayout": {"Elements": elements, "CanvasSizeOptions": {
         "ScreenCanvasSizeOptions": {"ResizeOption": "FIXED", "OptimizedViewPortWidth": "1600px"}}}}}]
 
-V, TB = "VISUAL", "TEXT_BOX"
+V, TB, FC = "VISUAL", "TEXT_BOX", "FILTER_CONTROL"
+
+def day(fid):
+    return {"DateDimensionField": {"FieldId": fid, "Column": col("daily", "Date"), "DateGranularity": "DAY",
+                                   "FormatConfiguration": {"DateTimeFormat": "D MMM"}}}
+
+def rolling(days):
+    return {"RollingDate": {"Expression": f"addDateTime({days}, 'DD', truncDate('DD', now()))"}}
+
+def date_filter(fid, start, scope):
+    """The end date always moves with today, so a new load is never hidden."""
+    return {"FilterGroupId": f"g-{fid}", "Status": "ENABLED", "CrossDataset": "SINGLE_DATASET", "ScopeConfiguration": scope,
+            "Filters": [{"TimeRangeFilter": {"FilterId": f"f-{fid}", "Column": col("daily", "Date"),
+                "NullOption": "NON_NULLS_ONLY", "TimeGranularity": "DAY", "IncludeMinimum": True, "IncludeMaximum": True,
+                "RangeMinimumValue": start, "RangeMaximumValue": rolling(1)}}]}
+
+def pick_filter(fid, name, scope):
+    """A drop-down that works on every dataset with a column of the same name."""
+    return {"FilterGroupId": f"g-{fid}", "Status": "ENABLED", "CrossDataset": "ALL_DATASETS", "ScopeConfiguration": scope,
+            "Filters": [{"CategoryFilter": {"FilterId": f"f-{fid}", "Column": col("daily", name),
+                "Configuration": {"FilterListConfiguration": {
+                    "MatchOperator": "CONTAINS", "SelectAllOptions": "FILTER_ALL_VALUES"}}}}]}
 
 def build_definition(arns):
     business = {
@@ -160,34 +220,39 @@ def build_definition(arns):
             kpi("k1", "Total energy", num("k1v", "daily", "Energy (kWh)", suffix=" kWh"), BLUE),
             kpi("k2", "Average energy per day", num("k2v", "daily", "Average daily kWh", suffix=" kWh", agg=None), BLUE),
             kpi("k3", "Active customers", num("k3v", "tariff", "Active customers"), TEAL),
-            kpi("k4", "Estimated cost (illustrative)", num("k4v", "tariff", "Estimated cost", gbp=True), PURPLE),
-            bar("trend", "Energy used per day (kWh)",
-                [{"DateDimensionField": {"FieldId": "trd", "Column": col("daily", "Date"), "DateGranularity": "DAY",
-                  "FormatConfiguration": {"DateTimeFormat": "D MMM"}}}],
+            kpi("k4", "Estimated cost (illustrative)", num("k4v", "daily", "Estimated cost", gbp=True), PURPLE),
+            area("season", "Energy used per day (kWh)", day("sed"), num("sev", "daily", "Energy (kWh)"),
+                 "Use rises from summer into winter, with a small lift every weekend."),
+            bar("trend", "Last 14 days: what each load added (kWh)", [day("trd")],
                 [num("trv", "daily", "Energy (kWh)")], colors=[dim("trc", "daily", "Loaded by")],
-                subtitle="Blue days came from the full load, orange days were added by incremental loads. "
-                         "22 December brought corrections only.",
+                subtitle="Blue = full load, orange = incremental loads. 27 December brought corrections only.",
                 stacked=True, labels=False, legend=True, sort=("trd", "ASC"),
                 color_map=[("trc", "Full load", BLUE), ("trc", "Incremental load", ORANGE)]),
             bar("region", "Energy by region (kWh)", [dim("rgd", "daily", "Region")],
                 [num("rgv", "daily", "Energy (kWh)")], horizontal=True, sort=("rgv", "DESC"), palette=BLUE),
-            bar("tariffk", "Energy by tariff (kWh)", [dim("tkd", "tariff", "Tariff")],
-                [num("tkv", "tariff", "Energy (kWh)")], horizontal=True, sort=("tkv", "DESC"), palette=TEAL),
-            bar("tariffc", "Estimated cost by tariff (illustrative)", [dim("tcd", "tariff", "Tariff")],
-                [num("tcv", "tariff", "Estimated cost", gbp=True)], horizontal=True, sort=("tcv", "DESC"), palette=GOLD),
+            donut("tariffc", "Estimated cost by tariff", dim("tcd", "daily", "Tariff"),
+                  num("tcv", "daily", "Estimated cost", gbp=True), "Illustrative rates, share of the total.",
+                  [("Standard", BLUE), ("Fixed", TEAL), ("Economy 7", GOLD), ("Time of Use", PURPLE)]),
+            bar("tariffk", "Customers by current tariff", [dim("tkd", "tariff", "Tariff")],
+                [num("tkv", "tariff", "Customers")], horizontal=True, sort=("tkv", "DESC"), palette=TEAL),
             bar("top10", "Top 10 customers by energy (kWh)", [dim("tpd", "customer", "Customer")],
                 [num("tpv", "customer", "Energy (kWh)")], horizontal=True, sort=("tpv", "DESC"), limit=10, palette=NAVY),
-            bar("property", "Average energy per customer by property type (kWh)",
-                [dim("prd", "customer", "Property type")],
-                [num("prv", "customer", "Energy (kWh)", agg="AVERAGE")], horizontal=True, sort=("prv", "DESC"),
-                palette=PURPLE),
+            heat("property", "Average energy per customer (kWh)", dim("hrr", "customer", "Region"),
+                 dim("hrc", "customer", "Property type"), num("hrv", "customer", "Energy (kWh)", agg="AVERAGE"),
+                 "Darker = higher use. Shows which homes to help first."),
         ],
+        "FilterControls": [
+            {"DateTimePicker": {"FilterControlId": "c-date", "Title": "Date range", "SourceFilterId": "f-date",
+                                "Type": "DATE_RANGE"}},
+        ] + [{"Dropdown": {"FilterControlId": f"c-{k}", "Title": t, "SourceFilterId": f"f-{k}", "Type": "MULTI_SELECT"}}
+             for k, t in (("region", "Region"), ("tariff", "Tariff"), ("property", "Property type"))],
         "Layouts": layout([
             (2, [("t1", TB, 36)]),
+            (2, [("c-date", FC, 12), ("c-region", FC, 8), ("c-tariff", FC, 8), ("c-property", FC, 8)]),
             (4, [("k1", V, 9), ("k2", V, 9), ("k3", V, 9), ("k4", V, 9)]),
-            (10, [("trend", V, 36)]),
-            (9, [("region", V, 12), ("tariffk", V, 12), ("tariffc", V, 12)]),
-            (11, [("top10", V, 18), ("property", V, 18)]),
+            (10, [("season", V, 21), ("trend", V, 15)]),
+            (10, [("region", V, 12), ("tariffc", V, 12), ("tariffk", V, 12)]),
+            (11, [("top10", V, 16), ("property", V, 20)]),
         ]),
     }
     n = lambda f, c: num(f, "health", c)
@@ -246,6 +311,9 @@ def build_definition(arns):
                 "ScopeConfiguration": {"SelectedSheets": {"SheetVisualScopingConfigurations": [
                     {"SheetId": "quality", "Scope": "SELECTED_VISUALS", "VisualIds": visuals}]}}}
 
+    def sheet(scope, **kw):
+        return {"SelectedSheets": {"SheetVisualScopingConfigurations": [{"SheetId": "business", "Scope": scope, **kw}]}}
+
     return {
         "DataSetIdentifierDeclarations": [{"Identifier": k, "DataSetArn": a} for k, a in arns.items()],
         "CalculatedFields": [{"DataSetIdentifier": "daily", "Name": "Average daily kWh",
@@ -253,6 +321,11 @@ def build_definition(arns):
         "Sheets": [business, quality],
         "FilterGroups": [
             only("incremental-only", "Load type", "Incremental load", ["changes"]),
+            date_filter("date", {"StaticValue": datetime(2026, 7, 1)}, sheet("ALL_VISUALS")),
+            date_filter("recent", rolling(-14), sheet("SELECTED_VISUALS", VisualIds=["trend"])),
+            pick_filter("region", "Region", sheet("ALL_VISUALS")),
+            pick_filter("tariff", "Tariff", sheet("ALL_VISUALS")),
+            pick_filter("property", "Property type", sheet("ALL_VISUALS")),
         ],
     }
 

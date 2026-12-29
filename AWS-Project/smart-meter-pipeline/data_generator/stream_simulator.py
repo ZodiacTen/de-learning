@@ -6,8 +6,8 @@ Modes:
   normal      one reading per active meter for --date, plus a few duplicates and bad events
   correction  corrected readings for past dates, a few tariff changes, plus bad events
 
-Phase 1: use --dry-run (events are saved to a file, nothing is sent to AWS).
-Phase 3: the same events will be sent to Kinesis.
+With --dry-run the events are saved to a file and nothing is sent to AWS.
+Without it, the same events are sent to Kinesis.
 """
 import argparse
 import boto3
@@ -15,13 +15,14 @@ import csv
 import json
 import random
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+from usage import BASE_KWH, day_factor
 
 BASE = Path(__file__).resolve().parent.parent
 DATA = BASE / "data"
 TARIFFS = ["Standard", "Fixed", "Economy 7", "Time of Use"]
-BASE_KWH = {"Flat": 5.5, "Terraced": 7.5, "Semi-detached": 9.0, "Detached": 11.0}
 
 N_DUPLICATES = 5
 N_MALFORMED = 3        # missing required field: caught by the Lambda function
@@ -78,7 +79,7 @@ def build_normal(rng, customers, reading_date, make_id):
     for c in customers:
         if c["status"] != "ACTIVE":
             continue
-        base = BASE_KWH[c["property_type"]]
+        base = BASE_KWH[c["property_type"]] * day_factor(date.fromisoformat(reading_date))
         kwh = max(0.5, rng.gauss(base, base * 0.18))
         events.append({"event_id": make_id(), "event_type": "READING", "meter_id": c["meter_id"],
                        "reading_date": reading_date, "kwh_consumed": round(kwh, 2)})
@@ -91,7 +92,8 @@ def build_normal(rng, customers, reading_date, make_id):
 
 def build_correction(rng, customers, reading_date, make_id):
     history = load_valid_history(customers)
-    recent = [r for r in history if r["reading_date"] >= "2026-12-10"]
+    since = (date.fromisoformat(reading_date) - timedelta(days=14)).isoformat()
+    recent = [r for r in history if r["reading_date"] >= since]
     picked = rng.sample(recent, N_CORRECTIONS)
     events, changes = [], []
     for r in picked:

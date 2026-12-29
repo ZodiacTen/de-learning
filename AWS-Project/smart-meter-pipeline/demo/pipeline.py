@@ -20,7 +20,7 @@ session = boto3.Session(region_name="eu-west-2")
 ACCOUNT = session.client("sts").get_caller_identity()["Account"]
 MACHINE = f"arn:aws:states:eu-west-2:{ACCOUNT}:stateMachine:smp-visakh-orchestrator"
 BRONZE = "smp-visakh-bronze-ce7368"
-REPLAY_ORDER = ["normal_2026-12-20", "normal_2026-12-21", "correction_2026-12-22", "normal_2026-12-23"]
+REPLAY_ORDER = ["normal_2026-12-25", "normal_2026-12-26", "correction_2026-12-27", "normal_2026-12-28"]
 sfn, s3, athena = session.client("stepfunctions"), session.client("s3"), session.client("athena")
 
 
